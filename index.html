@@ -23,64 +23,89 @@
   'use strict';
 
   /* ============================================================
-   *  CONFIG —— 所有关键参数集中于此，方便修改
+   *  CONFIG —— 轻量版：粒子更少 / 光晕更少 / 入场更安静
    * ============================================================ */
   const CONFIG = {
-    particleCount:      2600,
-    particleCountMin:   1200,
-    particleCountMax:   3000,
+    /* 粒子数量（大幅下调，电脑更流畅） */
+    particleCount:      1500,
+    particleCountMin:   900,
+    particleCountMax:   1800,
 
-    riseDuration:       1.5,
-    growStart:          1.5,
-    growDuration:       3.0,
-    bornDuration:       0.8,
+    /* 入场：从下往上分三层刷出，不再让粒子满屏乱飞 */
+    riseDuration:       1.0,
+    growStart:          0.9,
+    growDuration:       1.6,
+    bornDuration:       0.6,
 
-    rotationPeriod:     12.0,
-    breathMin:          2.0,
-    breathMax:          4.0,
-    breathAmplitude:    0.22,
+    rotationPeriod:     16.0,
+    breathMin:          2.5,
+    breathMax:          4.5,
+    breathAmplitude:    0.16,
 
     treeHeightRatio:    0.70,
     treeWidthRatio:     0.45,
-    spiralTurns:        7.0,
+    spiralTurns:        6.0,
     spiralLayers:       3,
 
-    starParticleCount:  72,
+    starParticleCount:  56,
     starSizeRatio:      0.085,
 
-    lightCount:         40,
-    snowCount:          90,
-    groundBandParticles: 220,
-    rippleMax:          6,
+    lightCount:         24,
+    snowCount:          60,
+    groundBandParticles: 140,
+    rippleMax:          4,
     rippleForce:        150,
     rippleSpeed:        420,
     rippleThickness:    90,
     rippleLifetime:     1.3,
-    mouseRadius:        130,
+    mouseRadius:        120,
     mouseForce:         26,
 
-    // 装饰
-    greenRatio:         0.16,
-    yellowRatio:        0.06,
-    goldRatio:          0.04,
-    hiRatio:            0.14,
+    /* 装饰配色比例 */
+    greenRatio:         0.14,
+    yellowRatio:        0.05,
+    goldRatio:          0.03,
+    hiRatio:            0.12,
 
-    // 环绕灯串
-    garlandStrands:     5,
-    garlandPerStrand:   64,
+    /* 树身环绕灯串（跑马灯） */
+    garlandStrands:     4,
+    garlandPerStrand:   44,
     garlandTop:         0.93,
     garlandBottom:      0.05,
     garlandLift:        6,
-    garlandOrbit:       5.2,
-    garlandBobAmp:      2.4,
+    garlandOrbit:       4.0,
+    garlandBobAmp:      1.8,
 
-    // 跑马灯
-    chaseSpeed:         11.0,
-    chaseGap:           20,
-    chaseWidth:         4.0,
+    chaseSpeed:         10.0,
+    chaseGap:           18,
+    chaseWidth:         3.6,
     chaseBase:          0.12,
-    chaseGlow:          5.4,
-    chaseDotGrow:       1.7,
+    chaseGlow:          4.6,
+    chaseDotGrow:       1.6,
+
+    /* 参考图那圈黄色粒子光环 */
+    ringStrands:        5,
+    ringPerStrand:      110,
+    ringTop:            0.90,
+    ringBottom:         0.06,
+    ringLift:           9,
+    ringOrbitSpeed:     0.42,
+    ringLineAlpha:      0.20,
+    ringWaveAmp:        0.22,
+    ringWaveSpeed:      1.2,
+
+    /* 星星光芒 */
+    starFlareRays:      4,
+    starFlareScale:     4.6,
+    starFlareSpin:      0.18,
+    starHaloAlpha:      0.30,
+
+    /* 底部 Merry Christmas */
+    titleText:          'Merry Christmas',
+    titleFontRatio:     0.083,
+    titleYRatio:        0.905,
+    titleDelay:         1.4,
+    titleFade:          1.4,
 
     colors: {
       main:   ['#4EA8FF', '#7FD3FF', '#2F7CF6'],
@@ -88,7 +113,10 @@
       yellow: '#FFD75E',
       hi:     ['#CFE9FF', '#87CEEB'],
       gold:   '#F7E7A1',
-      ground: '#2F5FA8'
+      ground: '#2F5FA8',
+      ring:   '#FFD86B',
+      ringHi: '#FFF1B8',
+      title:  '212,235,255'
     }
   };
 
@@ -112,15 +140,39 @@
   const COLOR_HI     = CONFIG.colors.hi.map(hex2rgb);
   const COLOR_GOLD   = hex2rgb(CONFIG.colors.gold);
   const COLOR_GROUND = hex2rgb(CONFIG.colors.ground);
+  const COLOR_RING   = hex2rgb(CONFIG.colors.ring);
+  const COLOR_RINGHI = hex2rgb(CONFIG.colors.ringHi);
 
   /* ---------- Canvas ---------- */
   const canvas = document.getElementById('stage');
   const ctx = canvas.getContext('2d', { alpha: false });
-  let W = 0, H = 0, DPR = 1, bgGradient = null;
+  let W = 0, H = 0, DPR = 1, bgGradient = null, bgStars = [];
   const FOV = 900, CAMZ = 1100;
 
+  /* ---------- 低成本光点贴图（替代大量 radialGradient） ---------- */
+  const glowCache = {};
+  function glowSprite(color, size) {
+    const key = color + '_' + size;
+    if (glowCache[key]) return glowCache[key];
+    const c = document.createElement('canvas');
+    c.width = c.height = size * 2;
+    const g = c.getContext('2d');
+    const grd = g.createRadialGradient(size, size, 0, size, size, size);
+    grd.addColorStop(0,   'rgba(' + color + ',1)');
+    grd.addColorStop(0.35,'rgba(' + color + ',0.45)');
+    grd.addColorStop(1,   'rgba(' + color + ',0)');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, size * 2, size * 2);
+    glowCache[key] = c;
+    return c;
+  }
+  const SPRITE_BLUE  = glowSprite('140,205,255', 48);
+  const SPRITE_GOLD  = glowSprite('255,226,140', 48);
+  const SPRITE_YELL  = glowSprite('255,216,107', 40);
+  const SPRITE_WHITE = glowSprite('230,245,255', 64);
+
   function resize() {
-    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    DPR = Math.min(window.devicePixelRatio || 1, 1.6);
     W = window.innerWidth; H = window.innerHeight;
     canvas.width  = Math.floor(W * DPR);
     canvas.height = Math.floor(H * DPR);
@@ -135,6 +187,11 @@
     bgGradient.addColorStop(0, '#0a1a3a');
     bgGradient.addColorStop(1, '#04070f');
 
+    bgStars.length = 0;
+    const bgCount = Math.round(W * H / 22000);
+    for (let i = 0; i < bgCount; i++) {
+      bgStars.push({ x: rand(0, W), y: rand(0, H * 0.8), r: rand(0.3, 0.9), a: rand(0.1, 0.5) });
+    }
     layoutTree();
   }
 
@@ -145,28 +202,29 @@
     Tree.cx = W * 0.5;
     Tree.height = H * CONFIG.treeHeightRatio;
     Tree.radius = W * CONFIG.treeWidthRatio * 0.5;
-    Tree.cy = H * 0.92;
+    Tree.cy = H * 0.90;
     Tree.starR = Tree.height * CONFIG.starSizeRatio;
-    Tree.starY = Tree.cy - Tree.height - Tree.starR * 1.15;
+    Tree.starY = Tree.cy - Tree.height - Tree.starR * 1.35;
   }
   const radiusAt = t => Tree.radius * (1 - t);
 
   /* ---------- 粒子池 ---------- */
+  const SNOW_SPEED = new Float32Array(512); // 飘雪下落速度，与粒子池分离，省内存
   const P = {
     tx:null,ty:null,tz:null, x:null,y:null,z:null, sx:null,sz:null,
-    vx:null,vy:null,vz:null, cr:null,cg:null,cb:null,
+    cr:null,cg:null,cb:null,
     size:null,size0:null, glow:null, alpha:null, bornT:null,
     breathSpd:null, breathPh:null, type:null, twinkle:null,
-    seq:null, active:null
+    seq:null, active:null, order:null
   };
   let N = 0, starStart=0, starEnd=0, lightStart=0, lightEnd=0,
-      garlandStart=0, garlandEnd=0, snowStart=0, snowEnd=0,
-      groundStart=0, groundEnd=0, totalSlots=0;
+      garlandStart=0, garlandEnd=0, ringStart=0, ringEnd=0,
+      snowStart=0, snowEnd=0, groundStart=0, groundEnd=0, totalSlots=0;
 
   function alloc(n) {
-    ['tx','ty','tz','x','y','z','sx','sz','vx','vy','vz','cr','cg','cb',
-     'size','size0','glow','alpha','bornT','breathSpd','breathPh','twinkle','seq']
-      .forEach(k => P[k] = new Float32Array(n));
+    ['tx','ty','tz','x','y','z','sx','sz','cr','cg','cb',
+     'size','size0','glow','alpha','bornT','breathSpd','breathPh',
+     'twinkle','seq','order'].forEach(k => P[k] = new Float32Array(n));
     P.type = new Uint8Array(n);
     P.active = new Uint8Array(n);
   }
@@ -187,22 +245,23 @@
     P.breathPh[i]  = rand(0, PI2);
   }
 
+  /* 入场起点：只在树正下方的窄区域内，安静地淡入并升起 */
   function resetToBottom(i) {
-    P.x[i] = rand(-W * 0.35, W * 0.35);
-    P.y[i] = rand(40, 220);
-    P.z[i] = rand(-200, 200);
-    P.vx[i] = P.vy[i] = P.vz[i] = 0;
-    P.sx[i] = P.tx[i] * rand(1.6, 2.4);
-    P.sz[i] = P.tz[i] * rand(1.6, 2.4);
+    P.x[i] = Tree.cx + rand(-Tree.radius * 0.7, Tree.radius * 0.7);
+    P.y[i] = Tree.cy + rand(-6, 24);
+    P.z[i] = rand(-120, 120);
+    P.sx[i] = P.x[i];
+    P.sz[i] = P.z[i];
   }
 
   function initParticles() {
-    const scale = clamp((W * H) / (1280 * 800), 0.5, 1.2);
+    const scale = clamp((W * H) / (1280 * 800), 0.55, 1.0);
     N = Math.round(clamp(CONFIG.particleCount * scale, CONFIG.particleCountMin, CONFIG.particleCountMax));
     const garlandN = CONFIG.garlandStrands * CONFIG.garlandPerStrand;
+    const ringN = CONFIG.ringStrands * CONFIG.ringPerStrand;
 
     totalSlots = N + CONFIG.starParticleCount + CONFIG.lightCount + garlandN
-               + CONFIG.snowCount + CONFIG.groundBandParticles;
+               + ringN + CONFIG.snowCount + CONFIG.groundBandParticles;
     alloc(totalSlots);
 
     /* 1. 树主体：多层圆锥螺旋 */
@@ -217,16 +276,18 @@
       P.ty[i] = -t * Tree.height + rand(-3, 3);
       const c = pickTreeColor();
       P.cr[i]=c.r; P.cg[i]=c.g; P.cb[i]=c.b;
-      P.size0[i] = P.size[i] = rand(0.9, 2.3);
-      P.glow[i] = P.size[i] > 1.8 ? 2.5 : 0;
+      P.size0[i] = P.size[i] = rand(0.9, 2.1);
+      P.glow[i] = 0;
       P.type[i] = 0;
       setBreath(i);
-      P.bornT[i] = -rand(0, CONFIG.riseDuration);
+      /* 入场顺序：树尖先亮，往下依次刷出 */
+      P.order[i] = t;
+      P.bornT[i] = CONFIG.growStart * 0.55 + t * CONFIG.growStart * 0.45 - rand(0, 0.15);
       P.alpha[i] = 0; P.active[i] = 1;
       resetToBottom(i);
     }
 
-    /* 2. 星星 */
+    /* 2. 顶部星星 */
     starStart = N; starEnd = N + CONFIG.starParticleCount;
     const arms = 5;
     const cy = Tree.starY - (Tree.cy - Tree.height);
@@ -243,11 +304,11 @@
       P.tz[i] = rand(-6, 6);
       const c = (Math.random() < 0.5) ? COLOR_GOLD : COLOR_HI[0];
       P.cr[i]=c.r; P.cg[i]=c.g; P.cb[i]=c.b;
-      P.size0[i] = P.size[i] = rand(1.4, 2.8);
-      P.glow[i] = 4.5;
+      P.size0[i] = P.size[i] = rand(1.4, 2.6);
+      P.glow[i] = 3.2;
       P.type[i] = 1;
-      setBreath(i); P.breathSpd[i] *= 1.4;
-      P.bornT[i] = -rand(0, 1.0);
+      setBreath(i); P.breathSpd[i] *= 1.3;
+      P.bornT[i] = 0.35;
       P.alpha[i] = 0; P.active[i] = 1;
       resetToBottom(i);
     }
@@ -264,12 +325,12 @@
       P.ty[i] = -t * Tree.height;
       const c = (Math.random() < 0.6) ? COLOR_GOLD : COLOR_YELLOW;
       P.cr[i]=c.r; P.cg[i]=c.g; P.cb[i]=c.b;
-      P.size0[i] = P.size[i] = rand(2.6, 4.0);
-      P.glow[i] = 3.2;
+      P.size0[i] = P.size[i] = rand(2.4, 3.6);
+      P.glow[i] = 2.6;
       P.type[i] = 2;
       P.twinkle[k] = rand(0, PI2);
       setBreath(i);
-      P.bornT[i] = -rand(0, 1.5);
+      P.bornT[i] = 1.4 + t * 0.5;
       P.alpha[i] = 0; P.active[i] = 1;
       resetToBottom(i);
     }
@@ -287,19 +348,44 @@
         P.tz[i] = Math.sin(theta) * r;
         P.ty[i] = -t * Tree.height;
         P.cr[i] = COLOR_YELLOW.r; P.cg[i] = COLOR_YELLOW.g; P.cb[i] = COLOR_YELLOW.b;
-        P.size0[i] = P.size[i] = rand(1.6, 2.4);
-        P.glow[i] = 3.0;
+        P.size0[i] = P.size[i] = rand(1.5, 2.2);
+        P.glow[i] = 2.4;
         P.type[i] = 5;
         P.seq[i] = s * CONFIG.garlandPerStrand + k;
         setBreath(i);
-        P.bornT[i] = -rand(0, 2.0);
+        P.bornT[i] = 1.3 + t * 0.6;
         P.alpha[i] = 0; P.active[i] = 1;
         resetToBottom(i);
       }
     }
 
-    /* 5. 飘雪 */
-    snowStart = garlandEnd; snowEnd = snowStart + CONFIG.snowCount;
+    /* 5. 参考图那种黄色粒子光环 */
+    ringStart = garlandEnd; ringEnd = ringStart + ringN;
+    for (let s = 0; s < CONFIG.ringStrands; s++) {
+      for (let k = 0; k < CONFIG.ringPerStrand; k++) {
+        const i = ringStart + s * CONFIG.ringPerStrand + k;
+        const t = CONFIG.ringTop + (CONFIG.ringBottom - CONFIG.ringTop) * (s / Math.max(1, CONFIG.ringStrands - 1));
+        P.tx[i] = t;
+        P.ty[i] = -t * Tree.height;
+        P.tz[i] = (k / CONFIG.ringPerStrand) * PI2;
+        P.seq[i] = s;
+        P.cr[i] = (Math.random() < 0.25) ? COLOR_RINGHI.r : COLOR_RING.r;
+        P.cg[i] = (P.cr[i] === COLOR_RINGHI.r) ? COLOR_RINGHI.g : COLOR_RING.g;
+        P.cb[i] = (P.cr[i] === COLOR_RINGHI.r) ? COLOR_RINGHI.b : COLOR_RING.b;
+        P.size0[i] = P.size[i] = rand(1.0, 2.0);
+        P.type[i] = 6;
+        setBreath(i);
+        P.bornT[i] = 1.5 + t * 0.7;
+        P.alpha[i] = 0; P.active[i] = 1;
+        P.x[i] = Tree.cx + Math.cos(P.tz[i]) * (radiusAt(t) + CONFIG.ringLift);
+        P.y[i] = Tree.cy + P.ty[i];
+        P.z[i] = Math.sin(P.tz[i]) * (radiusAt(t) + CONFIG.ringLift);
+        P.sx[i] = P.x[i]; P.sz[i] = P.z[i];
+      }
+    }
+
+    /* 6. 飘雪 */
+    snowStart = ringEnd; snowEnd = snowStart + CONFIG.snowCount;
     for (let k = 0; k < CONFIG.snowCount; k++) {
       const i = snowStart + k;
       P.tx[i] = rand(-W * 0.5, W * 0.5);
@@ -308,15 +394,15 @@
       P.x[i]=P.tx[i]; P.y[i]=P.ty[i]; P.z[i]=P.tz[i];
       const c = COLOR_HI[(Math.random() * COLOR_HI.length) | 0];
       P.cr[i]=c.r; P.cg[i]=c.g; P.cb[i]=c.b;
-      P.size0[i] = P.size[i] = rand(0.5, 1.6);
-      P.alpha[i] = rand(0.2, 0.6);
-      P.type[i] = 3; P.active[i] = 1;
-      P.vy[i] = rand(12, 34);
+      P.size0[i] = P.size[i] = rand(0.5, 1.5);
+      P.alpha[i] = rand(0.2, 0.55);
+      P.type[i] = 3; P.active[i] = 1; P.bornT[i] = 0;
+      SNOW_SPEED[k] = rand(12, 30);
       P.breathPh[i] = rand(0, PI2);
       P.breathSpd[i] = rand(0.5, 1.5);
     }
 
-    /* 6. 底部光带 */
+    /* 7. 底部光带 */
     groundStart = snowEnd; groundEnd = groundStart + CONFIG.groundBandParticles;
     for (let k = 0; k < CONFIG.groundBandParticles; k++) {
       const i = groundStart + k;
@@ -326,27 +412,58 @@
       P.ty[i] = rand(-6, 6);
       P.x[i]=P.tx[i]; P.y[i]=P.ty[i]; P.z[i]=P.tz[i];
       P.cr[i]=COLOR_GROUND.r; P.cg[i]=COLOR_GROUND.g; P.cb[i]=COLOR_GROUND.b;
-      P.size0[i] = P.size[i] = rand(0.6, 1.8);
-      P.alpha[i] = rand(0.15, 0.5);
-      P.type[i] = 4; P.active[i] = 1;
+      P.size0[i] = P.size[i] = rand(0.6, 1.7);
+      P.alpha[i] = rand(0.15, 0.45);
+      P.type[i] = 4; P.active[i] = 1; P.bornT[i] = 0;
       setBreath(i);
     }
   }
 
   /* ---------- 状态 / 交互 ---------- */
-  const State = { time: 0, rotation: 0, chase: 0 };
+  const State = { time: 0, rotation: 0, ringRotation: 0, chase: 0 };
   const Mouse = { x: -9999, y: -9999, active: false };
   const ripples = [];
+
+  canvas.addEventListener('mousemove', e => { Mouse.x = e.clientX; Mouse.y = e.clientY; Mouse.active = true; });
+  canvas.addEventListener('mouseleave', () => Mouse.active = false);
+  canvas.addEventListener('click', e => {
+    if (ripples.length >= CONFIG.rippleMax) ripples.shift();
+    ripples.push({ x: e.clientX, y: e.clientY, t: 0 });
+  });
+  canvas.addEventListener('touchstart', e => {
+    e.preventDefault();
+    const t = e.touches[0];
+    Mouse.x = t.clientX; Mouse.y = t.clientY; Mouse.active = true;
+  }, { passive: false });
+  canvas.addEventListener('touchmove', e => {
+    e.preventDefault();
+    const t = e.touches[0];
+    Mouse.x = t.clientX; Mouse.y = t.clientY;
+  }, { passive: false });
+  canvas.addEventListener('touchend', e => {
+    e.preventDefault();
+    if (ripples.length >= CONFIG.rippleMax) ripples.shift();
+    ripples.push({ x: Mouse.x, y: Mouse.y, t: 0 });
+    Mouse.active = false;
+  }, { passive: false });
+
+  let resizeTimer = 0;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => { resize(); initParticles(); }, 160);
+  });
 
   /* ---------- 更新 ---------- */
   function update(dt) {
     State.time += dt;
     State.rotation = (State.rotation + (PI2 / CONFIG.rotationPeriod) * dt) % PI2;
+    State.ringRotation += CONFIG.ringOrbitSpeed * dt;
     State.chase += CONFIG.chaseSpeed * dt;
 
     const cosR = Math.cos(State.rotation), sinR = Math.sin(State.rotation);
     const ga = State.rotation + State.time * CONFIG.garlandOrbit * Math.PI / 180;
     const gCos = Math.cos(ga), gSin = Math.sin(ga);
+    const ringCos = Math.cos(State.ringRotation), ringSin = Math.sin(State.ringRotation);
 
     for (let r = ripples.length - 1; r >= 0; r--) {
       ripples[r].t += dt;
@@ -357,46 +474,51 @@
       const type = P.type[i];
 
       if (type === 3) {
-        P.y[i] += P.vy[i] * dt;
+        P.y[i] += SNOW_SPEED[i - snowStart] * dt;
         P.x[i] += Math.sin(State.time * P.breathSpd[i] + P.breathPh[i]) * 8 * dt;
         if (P.y[i] > H * 0.95) { P.y[i] = -20; P.x[i] = rand(-W * 0.5, W * 0.5); }
         continue;
       }
       if (type === 4) {
-        P.alpha[i] = 0.25 + 0.2 * Math.sin(State.time * P.breathSpd[i] + P.breathPh[i]);
+        P.alpha[i] = 0.22 + 0.18 * Math.sin(State.time * P.breathSpd[i] + P.breathPh[i]);
         continue;
       }
 
-      const born = State.time + P.bornT[i];
+      const born = State.time - P.bornT[i];
       if (born < 0) { P.alpha[i] = 0; continue; }
       const bornAlpha = clamp(born / CONFIG.bornDuration, 0, 1);
 
-      const useG = (type === 5);
-      const rx = useG ? (P.tx[i]*gCos + P.tz[i]*gSin) : (P.tx[i]*cosR + P.tz[i]*sinR);
-      const rz = useG ? (P.tz[i]*gCos - P.tx[i]*gSin) : (P.tz[i]*cosR - P.tx[i]*sinR);
-      const targetX = Tree.cx + rx;
-      const targetY = Tree.cy + P.ty[i] + (useG ? Math.sin(State.time*P.breathSpd[i]+P.breathPh[i]) * CONFIG.garlandBobAmp : 0);
+      let targetX, targetY, rz;
 
-      if (born < CONFIG.riseDuration) {
-        const k = born / CONFIG.riseDuration;
-        P.x[i] += (P.sx[i] - P.x[i]) * Math.min(1, k * dt * 2.2);
-        P.z[i] += (P.sz[i] - P.z[i]) * Math.min(1, k * dt * 2.2);
-        P.y[i] += (-P.y[i]) * Math.min(1, k * dt * 1.5);
-        P.alpha[i] = bornAlpha * 0.6;
+      if (type === 6) {
+        const th = P.tz[i] + State.ringRotation;
+        const rr = radiusAt(P.tx[i]) + CONFIG.ringLift;
+        const lx = Math.cos(th) * rr, lz = Math.sin(th) * rr;
+        targetX = Tree.cx + (lx * ringCos + lz * ringSin);
+        rz = (lz * ringCos - lx * ringSin);
+        targetY = Tree.cy + P.ty[i] + Math.sin(State.time * P.breathSpd[i] + P.breathPh[i]) * 1.6;
+      } else if (type === 5) {
+        const rx = P.tx[i]*gCos + P.tz[i]*gSin;
+        rz = P.tz[i]*gCos - P.tx[i]*gSin;
+        targetX = Tree.cx + rx;
+        targetY = Tree.cy + P.ty[i] + Math.sin(State.time*P.breathSpd[i]+P.breathPh[i]) * CONFIG.garlandBobAmp;
       } else {
-        const g = clamp((born - CONFIG.growStart) / CONFIG.growDuration, 0, 1);
-        const e = easeOutCubic(g);
-        const spiralAngle = (1 - e) * PI2 * 1.2;
-        const fromX = Tree.cx + (P.sx[i]*cosR + P.sz[i]*sinR);
-        const fromZ = (P.sz[i]*cosR - P.sx[i]*sinR);
-        const fromY = Tree.cy + 60;
-        const curX = fromX + (targetX - fromX) * e + Math.sin(spiralAngle) * (1 - e) * 40;
-        const curY = fromY + (targetY - fromY) * e;
-        const curZ = fromZ + (rz - fromZ) * e;
-        P.x[i] += (curX - P.x[i]) * Math.min(1, dt * 6);
-        P.y[i] += (curY - P.y[i]) * Math.min(1, dt * 6);
-        P.z[i] += (curZ - P.z[i]) * Math.min(1, dt * 6);
-        P.alpha[i] = bornAlpha;
+        const rx = P.tx[i]*cosR + P.tz[i]*sinR;
+        rz = P.tz[i]*cosR - P.tx[i]*sinR;
+        targetX = Tree.cx + rx;
+        targetY = Tree.cy + P.ty[i];
+      }
+
+      /* 入场：从脚下轻轻升起（无乱飞、无螺旋） */
+      if (born < CONFIG.riseDuration) {
+        const e = easeOutCubic(clamp(born / CONFIG.riseDuration, 0, 1));
+        P.x[i] = P.sx[i] + (targetX - P.sx[i]) * e;
+        P.y[i] = (Tree.cy + 10) + (targetY - (Tree.cy + 10)) * e;
+        P.z[i] = P.sz[i] + (rz - P.sz[i]) * e;
+      } else {
+        P.x[i] += (targetX - P.x[i]) * Math.min(1, dt * 6);
+        P.y[i] += (targetY - P.y[i]) * Math.min(1, dt * 6);
+        P.z[i] += (rz - P.z[i]) * Math.min(1, dt * 6);
       }
 
       /* 鼠标推开 */
@@ -425,18 +547,22 @@
         }
       }
 
-      /* 呼吸 / 彩灯闪烁 / 跑马灯 */
+      /* 呼吸 / 闪烁 / 跑马灯 */
       if (type === 2) {
-        const tw = 0.5 + 0.5 * Math.sin(State.time * 2.2 + P.twinkle[i / 1 | 0]);
-        P.alpha[i] = (0.25 + 0.75 * tw) * bornAlpha;
+        const tw = 0.5 + 0.5 * Math.sin(State.time * 2.0 + P.twinkle[i]);
+        P.alpha[i] = (0.3 + 0.7 * tw) * bornAlpha;
       } else if (type === 5) {
-        const ds = ((P.seq[i] - State.chase + 10000) % 100000);
-        const d = Math.min(ds, CONFIG.garlandStrands * CONFIG.garlandPerStrand - ds);
+        const span = CONFIG.garlandStrands * CONFIG.garlandPerStrand;
+        const ds = ((P.seq[i] - State.chase) % span + span) % span;
+        const d = Math.min(ds, span - ds);
         const pulse = Math.exp(-(d * d) / (2 * CONFIG.chaseWidth * CONFIG.chaseWidth));
         P.size[i] = P.size0[i] * (1 + (CONFIG.chaseDotGrow - 1) * pulse);
         P.alpha[i] = clamp(bornAlpha * (CONFIG.chaseBase + (1 - CONFIG.chaseBase) * pulse), 0, 1);
-        P.glow[i] = 3.0 + CONFIG.chaseGlow * pulse;
+        P.glow[i] = 2.4 + CONFIG.chaseGlow * pulse;
         P.chasePulse = pulse;
+      } else if (type === 6) {
+        const wave = 1 - CONFIG.ringWaveAmp + CONFIG.ringWaveAmp * Math.sin(P.tz[i] * 2 - State.time * CONFIG.ringWaveSpeed);
+        P.alpha[i] = clamp(bornAlpha * (0.55 + 0.45 * wave), 0, 1);
       } else {
         const breath = 1 + CONFIG.breathAmplitude * Math.sin(State.time * P.breathSpd[i] + P.breathPh[i]);
         P.alpha[i] = clamp(bornAlpha * breath * (type === 1 ? 1.0 : 0.9), 0, 1);
@@ -446,14 +572,19 @@
 
   /* ---------- 渲染 ---------- */
   function render() {
+    ctx.globalCompositeOperation = 'source-over';
     ctx.fillStyle = bgGradient;
     ctx.fillRect(0, 0, W, H);
+
+    drawBackgroundStars();
+    drawRingLines();
+
     ctx.globalCompositeOperation = 'lighter';
 
     for (let i = 0; i < totalSlots; i++) {
       if (!P.active[i]) continue;
       const a = clamp(P.alpha[i], 0, 1);
-      if (a <= 0.01) continue;
+      if (a <= 0.02) continue;
 
       const scale = FOV / (CAMZ + P.z[i]);
       const sx = (P.x[i] - W * 0.5) * scale + W * 0.5;
@@ -461,97 +592,160 @@
       if (sx < -20 || sx > W + 20 || sy < -20 || sy > H + 20) continue;
 
       const r = P.cr[i]|0, g = P.cg[i]|0, b = P.cb[i]|0;
-      const size = P.size[i] * scale;
+      const size = Math.max(0.4, P.size[i] * scale);
       const type = P.type[i];
+      const rgb = r + ',' + g + ',' + b;
 
-      if (type === 2 || type === 1) {
-        drawGlow(sx, sy, size * P.glow[i], r, g, b, a * 0.4);
-        drawDot(sx, sy, size, r, g, b, a);
-      } else if (type === 5) {
-        drawGlow(sx, sy, size * P.glow[i], r, g, b, a * 0.45);
-        drawDot(sx, sy, size, r, g, b, a);
-        if (P.chasePulse > 0.35) {
-          drawDot(sx, sy, Math.max(0.4, size * 0.45), 255, 248, 220, (P.chasePulse - 0.35) * 1.4);
-        }
+      if (type === 1 || type === 2 || type === 5) {
+        const sp = (type === 1 || type === 2) ? SPRITE_GOLD : SPRITE_YELL;
+        const s = size * P.glow[i];
+        ctx.globalAlpha = a * 0.55;
+        ctx.drawImage(sp, sx - s, sy - s, s * 2, s * 2);
+        ctx.globalAlpha = a;
+        drawDot(sx, sy, size, rgb);
+      } else if (type === 6) {
+        ctx.globalAlpha = a * 0.75;
+        const s = size * 2.4;
+        ctx.drawImage(SPRITE_YELL, sx - s, sy - s, s * 2, s * 2);
+        ctx.globalAlpha = a;
+        drawDot(sx, sy, size, rgb);
       } else if (type === 4) {
-        drawDot(sx, sy, size, r, g, b, a * 0.6);
+        drawDot(sx, sy, size, rgb, a * 0.6);
       } else {
-        if (P.glow[i] > 0) drawGlow(sx, sy, size * P.glow[i], r, g, b, a * 0.25);
-        drawDot(sx, sy, size, r, g, b, a);
+        drawDot(sx, sy, size, rgb, a);
       }
     }
-    drawStarHalo();
+
+    ctx.globalAlpha = 1;
+    drawStarFlare();
+    drawTitle();
+
     ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
   }
 
-  function drawDot(x, y, s, r, g, b, a) {
-    ctx.fillStyle = 'rgba(' + r + ',' + g + ',' + b + ',' + clamp(a,0,1).toFixed(3) + ')';
-    ctx.beginPath();
-    ctx.arc(x, y, Math.max(0.4, s), 0, PI2);
-    ctx.fill();
-  }
-
-  function drawGlow(x, y, s, r, g, b, a) {
-    const grd = ctx.createRadialGradient(x, y, 0, x, y, s);
-    grd.addColorStop(0, 'rgba(' + r + ',' + g + ',' + b + ',' + clamp(a,0,1).toFixed(3) + ')');
-    grd.addColorStop(1, 'rgba(' + r + ',' + g + ',' + b + ',0)');
-    ctx.fillStyle = grd;
+  function drawDot(x, y, s, rgb, a) {
+    if (a !== undefined) ctx.globalAlpha = a;
+    ctx.fillStyle = 'rgb(' + rgb + ')';
     ctx.beginPath();
     ctx.arc(x, y, s, 0, PI2);
     ctx.fill();
+    if (a !== undefined) ctx.globalAlpha = 1;
   }
 
-  function drawStarHalo() {
+  function drawBackgroundStars() {
+    ctx.fillStyle = '#cfe6ff';
+    for (let i = 0; i < bgStars.length; i++) {
+      const s = bgStars[i];
+      ctx.globalAlpha = s.a * (0.7 + 0.3 * Math.sin(State.time * 0.8 + i));
+      ctx.fillRect(s.x, s.y, s.r, s.r);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /* 黄色光环的连线 */
+  function drawRingLines() {
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineWidth = 1;
+    for (let s = 0; s < CONFIG.ringStrands; s++) {
+      ctx.beginPath();
+      for (let k = 0; k <= CONFIG.ringPerStrand; k++) {
+        const idx = ringStart + s * CONFIG.ringPerStrand + (k % CONFIG.ringPerStrand);
+        if (P.alpha[idx] <= 0.02) continue;
+        const scale = FOV / (CAMZ + P.z[idx]);
+        const sx = (P.x[idx] - W * 0.5) * scale + W * 0.5;
+        const sy = (P.y[idx] - H * 0.45) * scale + H * 0.45;
+        if (k === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      }
+      ctx.globalAlpha = CONFIG.ringLineAlpha * clamp((State.time - 1.6) / 1.2, 0, 1);
+      ctx.strokeStyle = CONFIG.colors.ring;
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /* 顶部星星：光晕 + 旋转十字光芒 */
+  function drawStarFlare() {
+    const t = clamp((State.time - 0.2) / 1.2, 0, 1);
+    if (t <= 0) return;
     const scale = FOV / CAMZ;
     const sx = Tree.cx;
     const sy = (Tree.starY - H * 0.45) * scale + H * 0.45;
-    const pulse = 0.85 + 0.15 * Math.sin(State.time * 1.8);
-    const R = Tree.starR * 2.2 * pulse;
-    const grd = ctx.createRadialGradient(sx, sy, 0, sx, sy, R);
-    grd.addColorStop(0, 'rgba(207,233,255,0.35)');
-    grd.addColorStop(0.4, 'rgba(135,206,235,0.14)');
-    grd.addColorStop(1, 'rgba(135,206,235,0)');
-    ctx.fillStyle = grd;
-    ctx.beginPath();
-    ctx.arc(sx, sy, R, 0, PI2);
-    ctx.fill();
+    const pulse = 0.88 + 0.12 * Math.sin(State.time * 1.6);
+
+    const R = Tree.starR * 2.4 * pulse;
+    ctx.globalAlpha = CONFIG.starHaloAlpha * t;
+    ctx.drawImage(SPRITE_WHITE, sx - R, sy - R, R * 2, R * 2);
+
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.rotate(State.time * CONFIG.starFlareSpin);
+    const L = Tree.starR * CONFIG.starFlareScale * pulse;
+    for (let i = 0; i < CONFIG.starFlareRays; i++) {
+      ctx.rotate(PI2 / CONFIG.starFlareRays);
+      const grd = ctx.createLinearGradient(0, 0, 0, -L);
+      grd.addColorStop(0,   'rgba(255,247,220,' + (0.55 * t).toFixed(3) + ')');
+      grd.addColorStop(0.4, 'rgba(200,230,255,' + (0.18 * t).toFixed(3) + ')');
+      grd.addColorStop(1,   'rgba(160,210,255,0)');
+      ctx.fillStyle = grd;
+      ctx.beginPath();
+      ctx.moveTo(-Tree.starR * 0.16, 0);
+      ctx.lineTo(0, -L);
+      ctx.lineTo(Tree.starR * 0.16, 0);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+    ctx.globalAlpha = 1;
   }
 
-  /* ---------- 事件 ---------- */
-  canvas.addEventListener('mousemove', e => { Mouse.x = e.clientX; Mouse.y = e.clientY; Mouse.active = true; });
-  canvas.addEventListener('mouseleave', () => Mouse.active = false);
-  canvas.addEventListener('click', e => {
-    if (ripples.length >= CONFIG.rippleMax) ripples.shift();
-    ripples.push({ x: e.clientX, y: e.clientY, t: 0 });
-  });
+  /* 底部 Merry Christmas */
+  function drawTitle() {
+    const k = clamp((State.time - CONFIG.titleDelay) / CONFIG.titleFade, 0, 1);
+    if (k <= 0) return;
+    const size = Math.round(H * CONFIG.titleFontRatio);
+    const y = H * CONFIG.titleYRatio;
+    const font = 'italic 400 ' + size + 'px "Baskerville","Palatino Linotype","Book Antiqua","Palatino","Georgia",serif';
 
-  canvas.addEventListener('touchstart', e => {
-    e.preventDefault();
-    const t = e.touches[0];
-    Mouse.x = t.clientX; Mouse.y = t.clientY; Mouse.active = true;
-  }, { passive: false });
-  canvas.addEventListener('touchmove', e => {
-    e.preventDefault();
-    const t = e.touches[0];
-    Mouse.x = t.clientX; Mouse.y = t.clientY;
-  }, { passive: false });
-  canvas.addEventListener('touchend', e => {
-    e.preventDefault();
-    if (ripples.length >= CONFIG.rippleMax) ripples.shift();
-    ripples.push({ x: Mouse.x, y: Mouse.y, t: 0 });
-    Mouse.active = false;
-  }, { passive: false });
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = font;
+    ctx.globalCompositeOperation = 'lighter';
 
-  window.addEventListener('resize', () => { resize(); initParticles(); });
+    ctx.globalAlpha = 0.28 * k;
+    ctx.fillStyle = 'rgba(140,190,255,0.9)';
+    ctx.fillText(CONFIG.titleText, Tree.cx, y);
+
+    ctx.globalAlpha = 0.85 * k;
+    ctx.fillStyle = 'rgb(' + CONFIG.colors.title + ')';
+    ctx.fillText(CONFIG.titleText, Tree.cx, y);
+
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 0.55 * k;
+    ctx.lineWidth = 0.8;
+    ctx.strokeStyle = '#ffffff';
+    ctx.strokeText(CONFIG.titleText, Tree.cx, y);
+    ctx.restore();
+    ctx.globalAlpha = 1;
+  }
 
   /* ---------- 主循环 ---------- */
-  let lastTime = 0;
+  let lastTime = 0, fpsAcc = 0, fpsFrames = 0, adaptive = false;
   function loop(ts) {
     const now = ts * 0.001;
     let dt = now - lastTime;
     lastTime = now;
     if (dt > 0.05) dt = 0.05;
     if (dt < 0) dt = 0;
+
+    /* 自适应：前 3 秒若明显掉帧，自动关掉黄色光环连线 */
+    if (!adaptive && State.time > 3) {
+      adaptive = true;
+      if (fpsFrames > 0 && fpsAcc / fpsFrames > 0.028) CONFIG.ringLineAlpha = 0;
+    }
+    fpsAcc += dt; fpsFrames++;
+
     update(dt);
     render();
     requestAnimationFrame(loop);
